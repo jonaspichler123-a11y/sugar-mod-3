@@ -151,7 +151,7 @@ public class SugarScreen extends Screen {
         g.fill(x, y + r, x + rw, y + rh - r, color);
     }
 
-    private static Component ui(String text) {
+    private static net.minecraft.network.chat.MutableComponent ui(String text) {
         return Component.literal(text).setStyle(FONT);
     }
 
