@@ -201,8 +201,11 @@ public class SugarScreen extends Screen {
             c.lowFire = !c.lowFire;
             Packs.applyStudio();
         }));
-        e.add(new Entry("PvP", "Totem Pop", "Größe ändern", Items.TOTEM_OF_UNDYING, "studio", null, null));
-        e.add(new Entry("PvP", "Hold Up Totem", "Totem hochhalten", Items.TOTEM_OF_UNDYING, "studio", null, null));
+        e.add(new Entry("PvP", "Totem Pop", "Größe beim Pop", Items.TOTEM_OF_UNDYING, "pop", null, null));
+        e.add(new Entry("PvP", "Hold Up Totem", "Totem hochhalten", Items.TOTEM_OF_UNDYING, null, c.holdUp > 0, () -> {
+            c.holdUp = c.holdUp > 0 ? 0 : 3;
+            Packs.applyStudio();
+        }));
         e.add(new Entry("PvP", "PvP-Lyrics", "Beim Gegner", Items.JUKEBOX, "lyrics",
                 c.pvpLyrics, () -> c.pvpLyrics = !c.pvpLyrics));
         return e;
@@ -329,6 +332,7 @@ public class SugarScreen extends Screen {
             case "calc" -> calculator(g);
             case "codes" -> codes(g);
             case "lyrics" -> lyrics(g);
+            case "pop" -> totemPop(g);
             default -> studio(g);
         }
     }
@@ -598,17 +602,29 @@ public class SugarScreen extends Screen {
             if (input != null) input.setValue("");
         });
 
-        int by = top + 172, bw = (w - 28) / 3;
-        stepper(g, "Größe Hand", Math.round(c.totemScale * 100) + "%", x, by, bw,
+        int by = top + 172;
+        stepper(g, "Größe in der Hand", Math.round(c.totemScale * 100) + "%", x, by, 130,
                 () -> c.totemScale = Math.max(0.25f, c.totemScale - 0.25f),
                 () -> c.totemScale = Math.min(1.5f, c.totemScale + 0.25f));
-        stepper(g, "Totem Pop", Math.round(c.popScale * 100) + "%", x + bw + 4, by, bw,
+        button(g, "Übernehmen", x, by + 32, w - 20, 20, true, () -> {
+            c.save();
+            Packs.applyStudio();
+        });
+    }
+
+    private void totemPop(GuiGraphics g) {
+        Config c = SugarClient.config;
+        int x = left + 10;
+        g.drawString(font, "Wie groß das Totem beim Poppen erscheint:", x, top + 36, TEXT, false);
+        stepper(g, "Größe", Math.round(c.popScale * 100) + "%", x, top + 52, 130,
                 () -> c.popScale = Math.max(0.25f, c.popScale - 0.25f),
                 () -> c.popScale = Math.min(2f, c.popScale + 0.25f));
-        stepper(g, "Hochhalten", String.valueOf(c.holdUp), x + 2 * (bw + 4), by, bw,
-                () -> c.holdUp = Math.max(0, c.holdUp - 1),
-                () -> c.holdUp = Math.min(4, c.holdUp + 1));
-        button(g, "Übernehmen", x, by + 32, w - 20, 20, true, () -> {
+        g.pose().pushMatrix();
+        g.pose().translate(x + 190, top + 120);
+        g.pose().scale(3f * c.popScale, 3f * c.popScale);
+        g.renderItem(new ItemStack(Items.TOTEM_OF_UNDYING), -8, -8);
+        g.pose().popMatrix();
+        button(g, "Übernehmen", x, top + 180, w - 20, 20, true, () -> {
             c.save();
             Packs.applyStudio();
         });
