@@ -1,73 +1,141 @@
 package de.sugar.client;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 
-/** Rechnet Crafting-Zutaten bis zu den Grundmaterialien aus. */
+/** Rechnet mit allen Crafting-Rezepten aus dem Spiel bis zu den Grundmaterialien. */
 public final class Recipes {
-    private record Recipe(int output, Map<String, Integer> in) {}
+    private record Recipe(boolean primary, int output, Map<String, Integer> in) {}
 
-    private static final Map<String, Recipe> ALL = new LinkedHashMap<>();
-    public static final List<String> CHOICES = new ArrayList<>();
+    /** Werden nie weiter zerlegt, sonst dreht sich die Rechnung im Kreis */
+    private static final Set<String> BASE = Set.of("iron_ingot", "gold_ingot", "copper_ingot", "diamond",
+            "emerald", "redstone", "lapis_lazuli", "coal", "wheat", "slime_ball", "bone_meal", "string",
+            "quartz", "resin_clump", "dried_kelp");
 
-    private static void r(boolean choice, String name, int output, Object... in) {
-        Map<String, Integer> map = new LinkedHashMap<>();
-        for (int i = 0; i < in.length; i += 2) map.put((String) in[i], (Integer) in[i + 1]);
-        ALL.put(name, new Recipe(output, map));
-        if (choice) CHOICES.add(name);
+    private static Map<String, Recipe> all;
+
+    private static Map<String, Recipe> all() {
+        if (all != null) return all;
+        all = new TreeMap<>();
+        var pack = ServerPacksSource.createVanillaPackSource();
+        pack.listResources(PackType.SERVER_DATA, "minecraft", "recipe", (id, supplier) -> {
+            try (Reader reader = new InputStreamReader(supplier.get(), StandardCharsets.UTF_8)) {
+                read(id.getPath(), JsonParser.parseReader(reader).getAsJsonObject());
+            } catch (Exception e) {
+                SugarClient.LOG.debug("Rezept {} übersprungen", id, e);
+            }
+        });
+        return all;
     }
 
-    static {
-        r(true, "End-Kristall", 1, "Glas", 7, "Enderauge", 1, "Ghastträne", 1);
-        r(true, "Seelenanker", 1, "Weinender Obsidian", 6, "Glowstone", 3);
-        r(true, "TNT", 1, "Schwarzpulver", 5, "Sand", 4);
-        r(true, "Goldapfel", 1, "Goldbarren", 8, "Apfel", 1);
-        r(true, "Goldene Karotte", 1, "Goldklumpen", 8, "Karotte", 1);
-        r(true, "Amboss", 1, "Eisenblock", 3, "Eisenbarren", 4);
-        r(true, "Trichter", 1, "Eisenbarren", 5, "Truhe", 1);
-        r(true, "Shulkerkiste", 1, "Shulkerschale", 2, "Truhe", 1);
-        r(true, "Endertruhe", 1, "Obsidian", 8, "Enderauge", 1);
-        r(true, "Leuchtfeuer", 1, "Glas", 5, "Obsidian", 3, "Netherstern", 1);
-        r(true, "Kolben", 1, "Bretter", 3, "Bruchstein", 4, "Eisenbarren", 1, "Redstone", 1);
-        r(true, "Klebriger Kolben", 1, "Kolben", 1, "Schleimball", 1);
-        r(true, "Beobachter", 1, "Bruchstein", 6, "Redstone", 2, "Netherquarz", 1);
-        r(true, "Zaubertisch", 1, "Obsidian", 4, "Diamant", 2, "Buch", 1);
-        r(true, "Netheritbarren", 1, "Netheritplatte", 4, "Goldbarren", 4);
-        r(false, "Enderauge", 1, "Enderperle", 1, "Lohenstaub", 1);
-        r(false, "Lohenstaub", 2, "Lohenrute", 1);
-        r(false, "Glas", 1, "Sand", 1);
-        r(false, "Glowstone", 1, "Glowstonestaub", 4);
-        r(false, "Eisenblock", 1, "Eisenbarren", 9);
-        r(false, "Goldklumpen", 9, "Goldbarren", 1);
-        r(false, "Truhe", 1, "Bretter", 8);
-        r(false, "Bretter", 4, "Holzstamm", 1);
-        r(false, "Buch", 1, "Papier", 3, "Leder", 1);
-        r(false, "Papier", 3, "Zuckerrohr", 3);
+    private static void read(String path, JsonObject json) {
+        String type = json.get("type").getAsString();
+        Map<String, Integer> in = new LinkedHashMap<>();
+        if (type.equals("minecraft:crafting_shaped")) {
+            JsonObject key = json.getAsJsonObject("key");
+            for (JsonElement row : json.getAsJsonArray("pattern")) {
+                for (char symbol : row.getAsString().toCharArray()) {
+                    if (symbol != ' ') in.merge(ingredient(key.get(String.valueOf(symbol))), 1, Integer::sum);
+                }
+            }
+        } else if (type.equals("minecraft:crafting_shapeless")) {
+            for (JsonElement element : json.getAsJsonArray("ingredients")) {
+                in.merge(ingredient(element), 1, Integer::sum);
+            }
+        } else {
+            return;
+        }
+        JsonObject result = json.getAsJsonObject("result");
+        String item = plain(result.get("id").getAsString());
+        int count = result.has("count") ? result.get("count").getAsInt() : 1;
+        boolean primary = path.endsWith("/" + item + ".json");
+        Recipe old = all.get(item);
+        if (old == null || (primary && !old.primary())) all.put(item, new Recipe(primary, count, in));
     }
 
-    public static List<String> solve(String item, int amount) {
+    private static String ingredient(JsonElement element) {
+        if (element.isJsonArray()) element = element.getAsJsonArray().get(0);
+        String id = element.getAsString();
+        if (!id.startsWith("#")) return plain(id);
+        String tag = plain(id.substring(1));
+        if (tag.equals("planks")) return "oak_planks";
+        if (tag.equals("oak_logs") || tag.equals("logs")) return "oak_log";
+        if (tag.startsWith("stone_")) return "cobblestone";
+        if (tag.equals("wooden_slabs")) return "oak_slab";
+        return "#" + tag;
+    }
+
+    private static String plain(String id) {
+        return id.replace("#minecraft:", "").replace("minecraft:", "");
+    }
+
+    /** Name in der Sprache des Spiels */
+    public static String name(String id) {
+        if (id.startsWith("#")) return "Beliebig: " + id.substring(1).replace('_', ' ');
+        return new ItemStack(item(id)).getHoverName().getString();
+    }
+
+    public static Item item(String id) {
+        return BuiltInRegistries.ITEM.getValue(Identifier.withDefaultNamespace(id.startsWith("#") ? "air" : id));
+    }
+
+    public static List<String> search(String text) {
+        String query = text.toLowerCase(Locale.ROOT).trim();
+        List<String> found = new ArrayList<>();
+        if (query.isEmpty()) return found;
+        for (String id : all().keySet()) {
+            if (name(id).toLowerCase(Locale.ROOT).contains(query) || id.replace('_', ' ').contains(query)) {
+                found.add(id);
+            }
+        }
+        // Beste Treffer zuerst: kurze Namen
+        found.sort((a, b) -> name(a).length() - name(b).length());
+        return found;
+    }
+
+    public static List<String> solve(String id, int amount) {
         Map<String, Integer> raw = new LinkedHashMap<>();
-        Map<String, Integer> spare = new LinkedHashMap<>();
-        need(item, amount, raw, spare);
+        need(id, amount, raw, new LinkedHashMap<>(), new HashSet<>());
         List<String> out = new ArrayList<>();
-        raw.forEach((name, n) -> out.add(n + " x " + name
+        raw.forEach((item, n) -> out.add(n + " x " + name(item)
                 + (n >= 64 ? "  (" + n / 64 + " Stacks + " + n % 64 + ")" : "")));
         return out;
     }
 
-    private static void need(String item, int amount, Map<String, Integer> raw, Map<String, Integer> spare) {
-        Recipe recipe = ALL.get(item);
-        if (recipe == null) {
-            raw.merge(item, amount, Integer::sum);
+    private static void need(String id, int amount, Map<String, Integer> raw, Map<String, Integer> spare,
+                             Set<String> path) {
+        Recipe recipe = all().get(id);
+        if (recipe == null || (!path.isEmpty() && (BASE.contains(id) || path.contains(id)))) {
+            raw.merge(id, amount, Integer::sum);
             return;
         }
-        int left = spare.getOrDefault(item, 0);
+        int left = spare.getOrDefault(id, 0);
         int used = Math.min(left, amount);
         amount -= used;
         int crafts = (amount + recipe.output() - 1) / recipe.output();
-        spare.put(item, left - used + crafts * recipe.output() - amount);
-        if (crafts > 0) recipe.in().forEach((name, n) -> need(name, n * crafts, raw, spare));
+        spare.put(id, left - used + crafts * recipe.output() - amount);
+        if (crafts == 0) return;
+        path.add(id);
+        recipe.in().forEach((item, n) -> need(item, n * crafts, raw, spare, path));
+        path.remove(id);
     }
 }

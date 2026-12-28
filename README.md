@@ -1,4 +1,4 @@
-# Sugar Client (Fabric, Minecraft 1.21.11) - Version 0.4.1
+# Sugar Client (Fabric, Minecraft 1.21.11) - Version 0.5.0
 
 ## Bauen ohne Programme auf dem PC (GitHub)
 1. Kostenloses Konto auf github.com anlegen, neues Repository erstellen.
@@ -10,7 +10,7 @@
 
 ## Installieren
 1. Fabric Loader fuer 1.21.11 installieren (fabricmc.net).
-2. Fabric API fuer 1.21.11 und `sugar-client-0.4.1.jar` in den Ordner `.minecraft/mods` legen.
+2. Fabric API fuer 1.21.11 und `sugar-client-0.5.0.jar` in den Ordner `.minecraft/mods` legen.
 3. Im Spiel die RECHTE UMSCHALTTASTE druecken (in den Steuerungen aenderbar).
 
 ## Chat anpassen

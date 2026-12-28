@@ -7,7 +7,8 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.FormattedText;
+import net.minecraft.network.chat.Style;
+import net.minecraft.network.chat.FontDescription;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.Item;
@@ -19,15 +20,20 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.IntConsumer;
 
 public class SugarScreen extends Screen {
-    public static final int ACCENT = 0xFFECB115;
-    private static final int BG = 0xF01C0F06, PANEL = 0xE02E1B0A, TILE = 0xF0432A10, HOVER = 0xFF603C14;
-    private static final int TEXT = 0xFFFFF6DC, MUTED = 0xFFC4AD86, OWN = 0xFF7A4E0C, OFF = 0xFF7D6E57;
-    private static final int ORANGE = 0xFFEC9E02, YELLOW = 0xFFECEC50, GREY = 0xFF9E9E9E;
+    public static final int ACCENT = 0xFFF2B41C;
+    private static final int PANEL = 0xA82A1B0B, TILE = 0x90573D1C, HOVER = 0xD07A5622, ICONBOX = 0xB0684A17;
+    private static final int TEXT = 0xFFFFF6DC, MUTED = 0xFFC9B38E, OWN = 0xF07A4E0C, OFF = 0xFF8C7C62;
+    private static final int ORANGE = 0xFFEC9E02, YELLOW = 0xFFECEC50, GREY = 0xFF9E9E9E, DARK = 0xFF231208;
+    private static final Style FONT = Style.EMPTY.withFont(new FontDescription.Resource(
+            Identifier.fromNamespaceAndPath(SugarClient.ID, "ui")));
     private static final Identifier LOGO =
             Identifier.fromNamespaceAndPath(SugarClient.ID, "textures/gui/logo.png");
-    private static final String[] GROUPS = {"Chat", "Trading", "Clan & Welt", "Extras", "PvP"};
+    private static final String[] TOP = {"Sugar", "Musik"};
+    private static final String[] BOTTOM = {"Chat", "Trading", "Welt", "Extras", "PvP"};
+    private static boolean allView = false;
     private static final String[] CODE_COLORS = {"FFD23F", "F5A623", "FF5555", "FF6FB5", "B06CFF",
             "4DA6FF", "55FFFF", "5BE37D", "FFFFFF"};
 
@@ -36,8 +42,10 @@ public class SugarScreen extends Screen {
     private static String clan = null;
     private static String query = "";
     private static String codeText = "Sugar";
-    private static int codeFrom = 0, codeTo = 1, recipe = 0, amount = 1;
+    private static int codeFrom = 0, codeTo = 1, amount = 1;
     private static boolean paintSword = false;
+    private static String calcQuery = "", searched = "", selected = null;
+    private static List<String> results = List.of();
     private int[][] totemPixels, swordPixels;
 
     private record Area(int x, int y, int w, int h, Runnable action) {}
@@ -47,7 +55,8 @@ public class SugarScreen extends Screen {
 
     private final List<Area> areas = new ArrayList<>();
     private EditBox input;
-    private int left, top, w, h, scroll, mx, my;
+    private int left, top, w, h, vw, vh, scroll, mx, my;
+    private float zoom = 1f;
 
     public SugarScreen() {
         super(Component.literal("Sugar"));
@@ -55,14 +64,17 @@ public class SugarScreen extends Screen {
 
     @Override
     protected void init() {
-        w = Math.min(640, width - 12);
-        h = Math.min(330, height - 12);
-        left = (width - w) / 2;
-        top = (height - h) / 2;
+        zoom = Math.min(width / 940f, height / 520f);
+        vw = Math.round(width / zoom);
+        vh = Math.round(height / zoom);
+        w = Math.min(640, vw - 20);
+        h = Math.min(430, vh - 74);
+        left = (vw - w) / 2;
+        top = 58;
         input = null;
         switch (page) {
             case "home" -> {
-                input = field(left + 124, top + 11, w - 132, "Suchen... (einfach tippen)");
+                input = field(vw - 438, 23, 286, "Suchen... (einfach tippen)");
                 input.setValue(query);
                 input.setResponder(value -> {
                     query = value;
@@ -71,7 +83,6 @@ public class SugarScreen extends Screen {
             }
             case "messages" -> input = field(left + 126, top + h - 20, w - 140, "Nachricht schreiben...");
             case "clanchat" -> input = field(left + 14, top + h - 20, w - 28, "An den Clan...");
-            case "adblock" -> input = bottom("Wort oder Link blockieren, dann Enter");
             case "pings" -> input = bottom("Suchwort, z.B. spawner, dann Enter");
             case "market" -> input = bottom("z.B. Diamant 100, dann Enter");
             case "spawners" -> input = bottom("z.B. Skelett 2 Mio, dann Enter");
@@ -89,6 +100,11 @@ public class SugarScreen extends Screen {
                     if (paintSword) c.swordHex = hex;
                     else c.totemHex = hex;
                 });
+            }
+            case "calc" -> {
+                input = field(left + 16, top + 39, w - 32, "Item eingeben...");
+                input.setValue(calcQuery);
+                input.setResponder(value -> calcQuery = value);
             }
             case "codes" -> {
                 input = field(left + 14, top + 40, w - 28, "Dein Text");
@@ -108,7 +124,7 @@ public class SugarScreen extends Screen {
         box.setMaxLength(200);
         box.setBordered(false);
         box.setTextColor(TEXT);
-        box.setHint(Component.literal(hint).withColor(MUTED & 0xFFFFFF));
+        box.setHint(ui(hint).withColor(MUTED & 0xFFFFFF));
         addRenderableWidget(box);
         setInitialFocus(box);
         return box;
@@ -124,12 +140,35 @@ public class SugarScreen extends Screen {
         rebuildWidgets();
     }
 
+    /** Rechteck mit runden Ecken */
     private static void round(GuiGraphics g, int x, int y, int rw, int rh, int color) {
-        g.fill(x + 2, y, x + rw - 2, y + 1, color);
-        g.fill(x + 1, y + 1, x + rw - 1, y + 2, color);
-        g.fill(x, y + 2, x + rw, y + rh - 2, color);
-        g.fill(x + 1, y + rh - 2, x + rw - 1, y + rh - 1, color);
-        g.fill(x + 2, y + rh - 1, x + rw - 2, y + rh, color);
+        int r = Math.min(7, Math.min(rw, rh) / 2);
+        for (int i = 0; i < r; i++) {
+            int in = r - (int) Math.round(Math.sqrt(r * r - (r - i - 0.5) * (r - i - 0.5)));
+            g.fill(x + in, y + i, x + rw - in, y + i + 1, color);
+            g.fill(x + in, y + rh - 1 - i, x + rw - in, y + rh - i, color);
+        }
+        g.fill(x, y + r, x + rw, y + rh - r, color);
+    }
+
+    private static Component ui(String text) {
+        return Component.literal(text).setStyle(FONT);
+    }
+
+    private void str(GuiGraphics g, String text, int x, int y, int color, boolean shadow) {
+        g.drawString(font, ui(text), x, y, color, shadow);
+    }
+
+    private void str(GuiGraphics g, FormattedCharSequence text, int x, int y, int color, boolean shadow) {
+        g.drawString(font, text, x, y, color, shadow);
+    }
+
+    private int tw(String text) {
+        return font.width(ui(text));
+    }
+
+    private int tw(FormattedCharSequence text) {
+        return font.width(text);
     }
 
     /** Verlauf von Orange nach Gelb wie im Clan-Tag */
@@ -149,8 +188,8 @@ public class SugarScreen extends Screen {
     private int gradientText(GuiGraphics g, String text, int x, int y) {
         for (int i = 0; i < text.length(); i++) {
             String letter = String.valueOf(text.charAt(i));
-            g.drawString(font, letter, x, y, blend((float) i / Math.max(1, text.length() - 1)), true);
-            x += font.width(letter);
+            str(g, letter, x, y, blend((float) i / Math.max(1, text.length() - 1)), true);
+            x += tw(letter);
         }
         return x;
     }
@@ -160,41 +199,41 @@ public class SugarScreen extends Screen {
     }
 
     private String cut(String text, int max) {
-        return font.plainSubstrByWidth(text, Math.max(0, max));
+        if (tw(text) <= max) return text;
+        while (!text.isEmpty() && tw(text + "..") > max) text = text.substring(0, text.length() - 1);
+        return text + "..";
     }
 
     private void button(GuiGraphics g, String label, int x, int y, int bw, int bh, boolean on, Runnable action) {
         round(g, x, y, bw, bh, hovered(x, y, bw, bh) ? HOVER : TILE);
         if (on) g.fill(x + 4, y + bh - 2, x + bw - 4, y + bh - 1, ACCENT);
-        g.drawString(font, cut(label, bw - 8), x + 6, y + (bh - 8) / 2, on ? ACCENT : TEXT, false);
+        str(g, cut(label, bw - 8), x + 6, y + (bh - 8) / 2, on ? ACCENT : TEXT, false);
         areas.add(new Area(x, y, bw, bh, action));
     }
 
     private List<Entry> entries() {
         Config c = SugarClient.config;
         List<Entry> e = new ArrayList<>();
-        e.add(new Entry("Chat", "Messages", "Deine Privatchats", Items.WRITABLE_BOOK, "messages", null, null));
-        e.add(new Entry("Chat", "Sugar-Chat", "Nur euer Clan", Items.BELL, "clanchat", null, null));
-        e.add(new Entry("Chat", "Ad-Blocker", "Werbung ausblenden", Items.BARRIER, "adblock",
-                c.adBlocker, () -> c.adBlocker = !c.adBlocker));
+        e.add(new Entry("Sugar", "Messages", "Deine Privatchats", Items.WRITABLE_BOOK, "messages", null, null));
+        e.add(new Entry("Sugar", "Sugar-Chat", "Nur euer Clan", Items.BELL, "clanchat", null, null));
         e.add(new Entry("Chat", "Color Codes", "Bunte Namen bauen", Items.NAME_TAG, "codes", null, null));
-        e.add(new Entry("Trading", "Marktpreise", "Deine Preisliste", Items.EMERALD, "market", null, null));
+        e.add(new Entry("Trading", "Marktpreise", "Selbst eintragen", Items.EMERALD, "market", null, null));
         e.add(new Entry("Trading", "Price Pings", "Ton bei Suchwort", Items.NOTE_BLOCK, "pings",
                 c.pricePings, () -> c.pricePings = !c.pricePings));
-        e.add(new Entry("Trading", "Spawner", "Spawner-Preise", Items.SPAWNER, "spawners", null, null));
-        e.add(new Entry("Clan & Welt", "Members", "Clans und Leute", Items.PLAYER_HEAD, "clans", null, null));
-        e.add(new Entry("Clan & Welt", "RTP-Karte", "Deine RTP-Punkte", Items.FILLED_MAP, "rtp", null, null));
-        e.add(new Entry("Clan & Welt", "Waypoints", "Orte merken", Items.COMPASS, "waypoints", null, null));
+        e.add(new Entry("Trading", "Spawner", "Selbst eintragen", Items.SPAWNER, "spawners", null, null));
+        e.add(new Entry("Sugar", "Members", "Clans und Leute", Items.PLAYER_HEAD, "clans", null, null));
+        e.add(new Entry("Welt", "RTP-Karte", "Deine RTP-Punkte", Items.FILLED_MAP, "rtp", null, null));
+        e.add(new Entry("Welt", "Waypoints", "Orte merken", Items.COMPASS, "waypoints", null, null));
         e.add(new Entry("Extras", "To-dos", "Mit Erinnerung", Items.PAPER, "todos", null, null));
         e.add(new Entry("Extras", "Calculator", "Crafting-Rechner", Items.CRAFTING_TABLE, "calc", null, null));
         e.add(new Entry("Extras", "Intro", "Trailer ansehen", Items.FIREWORK_ROCKET, "intro", null, null));
-        e.add(new Entry("Extras", "Sky Lyrics", "Text am Himmel", Items.MUSIC_DISC_CAT, "lyrics",
+        e.add(new Entry("Musik", "Sky Lyrics", "Text am Himmel", Items.MUSIC_DISC_CAT, "lyrics",
                 c.skyLyrics, () -> c.skyLyrics = !c.skyLyrics));
         e.add(new Entry("PvP", "Totem-Zähler", "Über der Hotbar", Items.TOTEM_OF_UNDYING, null,
                 c.totemCounter, () -> c.totemCounter = !c.totemCounter));
         e.add(new Entry("PvP", "Armor Warning", "Bevor es bricht", Items.DIAMOND_CHESTPLATE, null,
                 c.armorWarning, () -> c.armorWarning = !c.armorWarning));
-        e.add(new Entry("PvP", "Anti-Leak", "Bedrock und Erze", Items.BEDROCK, null,
+        e.add(new Entry("Sugar", "Anti-Leak", "Bedrock und Erze", Items.BEDROCK, null,
                 Packs.isAntiLeak(), Packs::toggleAntiLeak));
         e.add(new Entry("PvP", "Studio", "Farben für Items", Items.NETHERITE_SWORD, "studio", null, null));
         e.add(new Entry("PvP", "Niedriges Feuer", "Freie Sicht", Items.BLAZE_POWDER, null, c.lowFire, () -> {
@@ -206,7 +245,7 @@ public class SugarScreen extends Screen {
             c.holdUp = c.holdUp > 0 ? 0 : 3;
             Packs.applyStudio();
         }));
-        e.add(new Entry("PvP", "PvP-Lyrics", "Beim Gegner", Items.JUKEBOX, "lyrics",
+        e.add(new Entry("Musik", "PvP-Lyrics", "Beim Gegner", Items.JUKEBOX, "lyrics",
                 c.pvpLyrics, () -> c.pvpLyrics = !c.pvpLyrics));
         return e;
     }
@@ -214,90 +253,202 @@ public class SugarScreen extends Screen {
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
         areas.clear();
-        mx = mouseX;
-        my = mouseY;
-        gradient(g, left - 2, top - 2, w + 4, h + 4);
-        round(g, left, top, w, h, BG);
+        mx = (int) (mouseX / zoom);
+        my = (int) (mouseY / zoom);
+        g.pose().pushMatrix();
+        g.pose().scale(zoom, zoom);
+        g.fill(0, 0, vw, vh, 0x8C120A03);
         long now = System.currentTimeMillis();
-        for (int i = 0; i < 28; i++) {
-            int sx = left + 4 + (i * 89 + 31) % Math.max(1, w - 8);
-            int sy = top + 2 + (int) ((now / (40 + i % 5 * 12) + i * 47) % Math.max(1, h - 6));
-            g.fill(sx, sy, sx + 2, sy + 2, i % 3 == 0 ? 0x66ECEC50 : 0x40FFFFFF);
+        for (int i = 0; i < 40; i++) {
+            int sx = (i * 197 + 31) % Math.max(1, vw);
+            int sy = (int) ((now / (40 + i % 5 * 12) + i * 67) % Math.max(1, vh));
+            g.fill(sx, sy, sx + 2, sy + 2, i % 3 == 0 ? 0x55ECEC50 : 0x30FFFFFF);
         }
-        gradient(g, left + 8, top + 27, w - 16, 2);
-        g.blit(RenderPipelines.GUI_TEXTURED, LOGO, left + 9, top + 8, 0f, 0f, 98, 14, 195, 27, 195, 27);
+        header(g);
         if (page.equals("home")) {
-            round(g, left + 118, top + 7, w - 126, 18, TILE);
             home(g);
         } else {
-            button(g, "< Zurück", left + w - 70, top + 7, 62, 18, false, () -> open("home"));
+            round(g, left, top, w, h, PANEL);
+            gradient(g, left + 8, top + 26, w - 16, 2);
             String title = entries().stream().filter(e -> page.equals(e.target()))
                     .map(Entry::name).findFirst().orElse("");
-            g.drawString(font, title, left + 118, top + 12, ACCENT, false);
+            str(g, title, left + 12, top + 9, ACCENT, false);
             page(g);
         }
-        super.render(g, mouseX, mouseY, delta);
+        footer(g);
+        super.render(g, mx, my, delta);
+        g.pose().popMatrix();
+    }
+
+    private void header(GuiGraphics g) {
+        g.blit(RenderPipelines.GUI_TEXTURED, LOGO, 14, 15, 0f, 0f, 156, 22, 195, 27, 195, 27);
+        round(g, 178, 16, 62, 20, ACCENT);
+        str(g, "MOD 0.5", 187, 21, DARK, false);
+        var server = minecraft.getCurrentServer();
+        String name = server == null ? "Offline"
+                : server.ip.toLowerCase(Locale.ROOT).contains("hugosmp") ? "HugoSMP" : server.ip;
+        name = cut(name, 110);
+        round(g, 248, 16, tw(name) + 24, 20, TILE);
+        round(g, 255, 23, 6, 6, server == null ? OFF : 0xFF5BE37D);
+        str(g, name, 266, 21, TEXT, false);
+        if (page.equals("home")) {
+            round(g, vw - 448, 16, 302, 22, TILE);
+            accent(g, allView ? "Gruppen" : "Alle Module", vw - 136, 16, 122, 22, () -> {
+                allView = !allView;
+                scroll = 0;
+            });
+        } else {
+            accent(g, "< Zurück", vw - 136, 16, 122, 22, () -> open("home"));
+        }
+    }
+
+    private void accent(GuiGraphics g, String label, int x, int y, int bw, int bh, Runnable action) {
+        round(g, x, y, bw, bh, hovered(x, y, bw, bh) ? 0xFFFFD04A : ACCENT);
+        str(g, label, x + (bw - tw(label)) / 2, y + (bh - 8) / 2, DARK, false);
+        areas.add(new Area(x, y, bw, bh, action));
+    }
+
+    private void footer(GuiGraphics g) {
+        int y = vh - 24;
+        str(g, "\u2764 = Favorit", 14, y + 6, MUTED, false);
+        int x = vw - 196;
+        button(g, "Zurück", x, y, 56, 18, false, () -> Lyrics.control("TrySkipPreviousAsync"));
+        button(g, "Pause", x + 60, y, 56, 18, false, () -> Lyrics.control("TryTogglePlayPauseAsync"));
+        button(g, "Weiter", x + 120, y, 62, 18, false, () -> Lyrics.control("TrySkipNextAsync"));
+        String song = Lyrics.song().isEmpty() ? "Keine Musik erkannt" : Lyrics.song();
+        song = cut(song, vw - 340);
+        str(g, song, x - tw(song) - 10, y + 6, TEXT, false);
+    }
+
+    private List<Entry> filtered(String group) {
+        Config c = SugarClient.config;
+        String search = query.toLowerCase(Locale.ROOT).trim();
+        return entries().stream()
+                .filter(e -> e.group().equals(group))
+                .filter(e -> (e.name() + " " + e.info()).toLowerCase(Locale.ROOT).contains(search))
+                .sorted(Comparator.comparing((Entry e) -> !c.favorites.contains(e.name())))
+                .toList();
     }
 
     private void home(GuiGraphics g) {
         Config c = SugarClient.config;
-        String search = query.toLowerCase(Locale.ROOT).trim();
-        int cw = (w - 16 - 4 * 4) / GROUPS.length;
-        int rows = (h - 56) / 22;
+        // Favoritenleiste
+        str(g, "Favoriten", 14, 52, ACCENT, false);
+        int fx = 80;
+        List<Entry> favorites = entries().stream().filter(e -> c.favorites.contains(e.name())).toList();
+        for (Entry e : favorites) {
+            int bw = tw(e.name()) + 18;
+            if (fx + bw > vw - 14) break;
+            button(g, e.name(), fx, 47, bw, 18, Boolean.TRUE.equals(e.on()), () -> activate(e));
+            fx += bw + 6;
+        }
+        if (favorites.isEmpty()) str(g, "Klick auf ein Herz, dann erscheint das Modul hier.", fx, 52, MUTED, false);
+
+        boolean grouped = !allView && query.isBlank();
+        String[] groups = BOTTOM;
+        int y = 72;
+        if (grouped) {
+            topPanels(g, y);
+            y += 144;
+        } else {
+            groups = new String[]{TOP[0], TOP[1], BOTTOM[0], BOTTOM[1], BOTTOM[2], BOTTOM[3], BOTTOM[4]};
+        }
+        int ch = vh - y - 30;
+        int cw = (vw - 28 - (groups.length - 1) * 8) / groups.length;
+        int rows = Math.max(1, (ch - 28) / 38);
         int longest = 0;
-        List<Entry> all = entries();
-        for (int col = 0; col < GROUPS.length; col++) {
-            String group = GROUPS[col];
-            int x = left + 8 + col * (cw + 4);
-            round(g, x, top + 30, cw, h - 36, PANEL);
-            gradient(g, x + 2, top + 30, cw - 4, 2);
-            g.drawString(font, "[", x + 5, top + 36, GREY, true);
-            String label = cut(group.toUpperCase(Locale.ROOT), cw - 20);
-            int end = gradientText(g, label, x + 11, top + 36);
-            g.drawString(font, "]", end + 1, top + 36, GREY, true);
-            List<Entry> list = all.stream()
-                    .filter(e -> e.group().equals(group))
-                    .filter(e -> (e.name() + " " + e.info()).toLowerCase(Locale.ROOT).contains(search))
-                    .sorted(Comparator.comparing((Entry e) -> !c.favorites.contains(e.name())))
-                    .toList();
+        for (int col = 0; col < groups.length; col++) {
+            int x = 14 + col * (cw + 8);
+            round(g, x, y, cw, ch, PANEL);
+            heading(g, groups[col], x + 10, y + 9);
+            List<Entry> list = filtered(groups[col]);
             longest = Math.max(longest, list.size());
             for (int i = scroll; i < list.size() && i < scroll + rows; i++) {
-                row(g, list.get(i), x + 2, top + 48 + (i - scroll) * 22, cw - 4);
+                row(g, list.get(i), x + 6, y + 26 + (i - scroll) * 38, cw - 12);
             }
         }
         scroll = Math.max(0, Math.min(scroll, longest - rows));
     }
 
-    private void row(GuiGraphics g, Entry e, int x, int y, int rw) {
+    private void heading(GuiGraphics g, String name, int x, int y) {
+        str(g, "[", x, y, GREY, false);
+        int end = gradientText(g, name, x + tw("[") + 2, y);
+        str(g, "]", end + 2, y, GREY, false);
+    }
+
+    private void topPanels(GuiGraphics g, int y) {
+        int sugar = (vw - 36) * 2 / 3, music = vw - 36 - sugar;
+        round(g, 14, y, sugar, 136, PANEL);
+        gradient(g, 22, y, sugar - 16, 2);
+        heading(g, "Sugar", 24, y + 10);
+        List<Entry> list = filtered("Sugar");
+        int tile = (sugar - 40) / 4;
+        for (int i = 0; i < list.size() && i < 4; i++) {
+            Entry e = list.get(i);
+            int x = 22 + i * (tile + 8), ty = y + 28;
+            round(g, x, ty, tile, 100, TILE);
+            round(g, x + 8, ty + 8, 24, 24, ICONBOX);
+            g.renderItem(new ItemStack(e.icon()), x + 12, ty + 12);
+            str(g, cut(e.name(), tile - 54), x + 38, ty + 16, TEXT, false);
+            heart(g, e, x + tile - 14, ty + 6);
+            str(g, cut(e.info(), tile - 16), x + 8, ty + 46, MUTED, false);
+            if (e.target() != null) {
+                accent(g, "Öffnen", x + 8, ty + 70, tile - 16, 22, () -> open(e.target()));
+            } else {
+                boolean on = Boolean.TRUE.equals(e.on());
+                str(g, on ? "Schutz an" : "Schutz aus", x + 10, ty + 77, on ? ACCENT : TEXT, false);
+                round(g, x + tile - 42, ty + 74, 34, 16, on ? ACCENT : 0xFF4A3A22);
+                round(g, x + tile - (on ? 24 : 40), ty + 76, 12, 12, TEXT);
+                areas.add(new Area(x + 8, ty + 70, tile - 16, 22, () -> activate(e)));
+            }
+        }
+        int mxp = 22 + sugar;
+        round(g, mxp, y, music, 136, PANEL);
+        heading(g, "Musik", mxp + 10, y + 10);
+        List<Entry> songs = filtered("Musik");
+        for (int i = 0; i < songs.size() && i < 2; i++) row(g, songs.get(i), mxp + 8, y + 28 + i * 40, music - 16);
+        str(g, cut(Lyrics.status(), music - 20), mxp + 10, y + 115, MUTED, false);
+    }
+
+    private void activate(Entry e) {
+        if (e.target() != null) {
+            open(e.target());
+        } else if (e.toggle() != null) {
+            e.toggle().run();
+            SugarClient.config.save();
+        }
+    }
+
+    private void heart(GuiGraphics g, Entry e, int x, int y) {
         Config c = SugarClient.config;
-        boolean soon = e.target() == null && e.toggle() == null;
-        boolean on = Boolean.TRUE.equals(e.on());
-        round(g, x, y, rw, 20, !soon && hovered(x, y, rw, 20) ? HOVER : TILE);
-        if (on) g.fill(x, y + 3, x + 2, y + 17, ACCENT);
-        g.renderItem(new ItemStack(e.icon()), x + 3, y + 2);
-        g.drawString(font, cut(e.name(), rw - 32), x + 22, y + 2, soon ? OFF : TEXT, false);
-        String info = e.on() == null ? e.info() : (on ? "an - " : "aus - ") + e.info();
-        g.pose().pushMatrix();
-        g.pose().translate(x + 22, y + 12);
-        g.pose().scale(0.7f, 0.7f);
-        g.drawString(font, cut(info, (int) ((rw - 24) / 0.7f)), 0, 0, on ? ACCENT : soon ? OFF : MUTED, false);
-        g.pose().popMatrix();
-        if (soon) return;
-        boolean favorite = c.favorites.contains(e.name());
-        g.drawString(font, "\u2764", x + rw - 9, y + 2, favorite ? ACCENT : OFF, false);
-        // Herz zuerst, damit es Vorrang vor der Zeile hat
-        areas.add(new Area(x + rw - 12, y, 12, 12, () -> {
+        g.drawString(font, "\u2764", x, y, c.favorites.contains(e.name()) ? ACCENT : OFF, false);
+        areas.add(new Area(x - 2, y - 2, 13, 13, () -> {
             if (!c.favorites.remove(e.name())) c.favorites.add(e.name());
             c.save();
         }));
-        // Module mit Seite: Symbol schaltet an/aus, Rest oeffnet die Seite
-        if (e.toggle() != null) {
-            areas.add(new Area(x, y, e.target() == null ? rw : 21, 20, () -> {
+    }
+
+    private void row(GuiGraphics g, Entry e, int x, int y, int rw) {
+        boolean on = Boolean.TRUE.equals(e.on());
+        round(g, x, y, rw, 34, hovered(x, y, rw, 34) ? HOVER : TILE);
+        round(g, x + 5, y + 5, 24, 24, on ? ACCENT : ICONBOX);
+        g.renderItem(new ItemStack(e.icon()), x + 9, y + 9);
+        str(g, cut(e.name(), rw - 48), x + 35, y + 6, TEXT, false);
+        String info = e.on() == null ? e.info() : (on ? "an - " : "aus - ") + e.info();
+        g.pose().pushMatrix();
+        g.pose().translate(x + 35, y + 20);
+        g.pose().scale(0.85f, 0.85f);
+        str(g, cut(info, (int) ((rw - 40) / 0.85f)), 0, 0, on ? ACCENT : MUTED, false);
+        g.pose().popMatrix();
+        heart(g, e, x + rw - 13, y + 5);
+        // Module mit Seite: Symbol schaltet an/aus, der Rest öffnet die Seite
+        if (e.toggle() != null && e.target() != null) {
+            areas.add(new Area(x + 5, y + 5, 24, 24, () -> {
                 e.toggle().run();
-                c.save();
+                SugarClient.config.save();
             }));
         }
-        if (e.target() != null) areas.add(new Area(x, y, rw, 20, () -> open(e.target())));
+        areas.add(new Area(x, y, rw, 34, () -> activate(e)));
     }
 
     private void page(GuiGraphics g) {
@@ -308,11 +459,6 @@ public class SugarScreen extends Screen {
             case "clanchat" -> {
                 chat(g, c.clanChat, x, top + 34, pw, h - 62, false);
                 round(g, x, top + h - 25, pw, 18, TILE);
-            }
-            case "adblock" -> {
-                button(g, "Ad-Blocker: " + (c.adBlocker ? "an" : "aus"), x, top + 32, pw, 18, c.adBlocker,
-                        () -> c.adBlocker = !c.adBlocker);
-                list(g, c.adWords, top + 56);
             }
             case "pings" -> {
                 button(g, "Price Pings: " + (c.pricePings ? "an" : "aus"), x, top + 32, pw, 18, c.pricePings,
@@ -344,7 +490,7 @@ public class SugarScreen extends Screen {
         for (int i = scroll; i < entries.size() && i < scroll + rows; i++) {
             int index = i;
             round(g, left + 10, y, w - 44, 16, TILE);
-            g.drawString(font, cut(entries.get(i), w - 56), left + 16, y + 4, TEXT, false);
+            str(g, cut(entries.get(i), w - 56), left + 16, y + 4, TEXT, false);
             button(g, "X", left + w - 30, y, 20, 16, false, () -> {
                 entries.remove(index);
                 SugarClient.config.save();
@@ -358,8 +504,25 @@ public class SugarScreen extends Screen {
         return minecraft.player == null ? "" : minecraft.player.level().dimension().toString();
     }
 
+    private void savePoint(String name, boolean rtp) {
+        if (minecraft.player == null) return;
+        Config c = SugarClient.config;
+        Config.Waypoint p = new Config.Waypoint();
+        p.name = name;
+        p.dimension = dimension();
+        p.x = minecraft.player.blockPosition().getX();
+        p.y = minecraft.player.blockPosition().getY();
+        p.z = minecraft.player.blockPosition().getZ();
+        p.rtp = rtp;
+        c.waypoints.add(p);
+        if (!rtp) c.target = p;
+        c.save();
+    }
+
     private void waypoints(GuiGraphics g) {
         Config c = SugarClient.config;
+        accent(g, "+ Hier speichern", left + w - 130, top + 5, 120, 18,
+                () -> savePoint("Punkt " + (c.waypoints.size() + 1), false));
         List<Config.Waypoint> points = c.waypoints.stream().filter(p -> !p.rtp).toList();
         int rows = Math.max(1, (h - 62) / 18);
         scroll = Math.max(0, Math.min(scroll, points.size() - rows));
@@ -395,17 +558,17 @@ public class SugarScreen extends Screen {
         for (Config.Waypoint p : points) {
             int px = cx + (int) (p.x * scale), py = cy + (int) (p.z * scale);
             g.fill(px - 2, py - 2, px + 2, py + 2, ACCENT);
-            g.drawString(font, p.name, px + 4, py - 4, TEXT, true);
+            str(g, p.name, px + 4, py - 4, TEXT, true);
         }
-        g.drawString(font, "Rand: " + range + " Blöcke, Mitte: 0 / 0", x + 6, y + mh - 11, MUTED, false);
+        str(g, "Rand: " + range + " Blöcke, Mitte: 0 / 0", x + 6, y + mh - 11, MUTED, false);
         round(g, left + 10, top + h - 25, w - 20, 18, TILE);
     }
 
     private void clans(GuiGraphics g) {
         Config c = SugarClient.config;
         if (c.clans.isEmpty()) {
-            g.drawString(font, "Noch nichts gespeichert.", left + 12, top + 36, TEXT, false);
-            g.drawString(font, "Öffne /clan und klicke einen Clan an.", left + 12, top + 50, MUTED, false);
+            str(g, "Noch nichts gespeichert.", left + 12, top + 36, TEXT, false);
+            str(g, "Öffne /clan und klicke einen Clan an.", left + 12, top + 50, MUTED, false);
             return;
         }
         List<String> tags = new ArrayList<>(c.clans.keySet());
@@ -416,7 +579,7 @@ public class SugarScreen extends Screen {
         for (String t : tags) {
             if (t.toLowerCase(Locale.ROOT).contains("sugar")) total += c.clans.get(t).size();
         }
-        g.drawString(font, "Sugar gesamt: " + total, left + 12, top + 33, ACCENT, false);
+        str(g, "Sugar gesamt: " + total, left + 12, top + 33, ACCENT, false);
         int y = top + 46;
         for (int i = 0; i < tags.size() && y < top + h - 20; i++) {
             String t = tags.get(i);
@@ -435,29 +598,43 @@ public class SugarScreen extends Screen {
             String name = member.substring(member.indexOf(": ") + 2);
             boolean online = minecraft.getConnection() != null
                     && minecraft.getConnection().getPlayerInfo(name) != null;
-            g.drawString(font, member + (online ? "  (hier online)" : ""), left + 130, y,
+            str(g, member + (online ? "  (hier online)" : ""), left + 130, y,
                     online ? 0xFF5BE37D : TEXT, false);
             y += 11;
         }
     }
 
     private void calculator(GuiGraphics g) {
-        int x = left + 10, pw = w - 20, n = Recipes.CHOICES.size();
-        button(g, "<", x, top + 32, 20, 18, false, () -> recipe = (recipe + n - 1) % n);
-        button(g, Recipes.CHOICES.get(recipe), x + 24, top + 32, pw - 48, 18, true,
-                () -> recipe = (recipe + 1) % n);
-        button(g, ">", x + pw - 20, top + 32, 20, 18, false, () -> recipe = (recipe + 1) % n);
+        int x = left + 10, pw = w - 20;
+        round(g, x, top + 34, pw, 18, TILE);
         int[] steps = {-64, -10, -1, 1, 10, 64};
         for (int i = 0; i < steps.length; i++) {
             int step = steps[i];
-            button(g, (step > 0 ? "+" : "") + step, x + i * 40, top + 54, 36, 16, false,
+            button(g, (step > 0 ? "+" : "") + step, x + i * 44, top + 58, 40, 16, false,
                     () -> amount = Math.max(1, Math.min(6400, amount + step)));
         }
-        g.drawString(font, "Du brauchst für " + amount + " x " + Recipes.CHOICES.get(recipe) + ":",
-                x, top + 78, ACCENT, false);
-        int y = top + 92;
-        for (String line : Recipes.solve(Recipes.CHOICES.get(recipe), amount)) {
-            g.drawString(font, line, x + 6, y, TEXT, false);
+        str(g, "Anzahl: " + amount, x + 274, top + 62, ACCENT, false);
+        if (!calcQuery.equals(searched)) {
+            searched = calcQuery;
+            results = Recipes.search(calcQuery);
+            selected = results.isEmpty() ? null : results.get(0);
+        }
+        if (selected == null) {
+            str(g, "Gib oben ein Item ein, z.B. Trichter oder Beacon.", x, top + 84, MUTED, false);
+            return;
+        }
+        int y = top + 82;
+        for (int i = 0; i < results.size() && i < 12 && y < top + h - 18; i++) {
+            String id = results.get(i);
+            button(g, Recipes.name(id), x, y, 170, 16, id.equals(selected), () -> selected = id);
+            y += 18;
+        }
+        g.renderItem(new ItemStack(Recipes.item(selected)), x + 182, top + 82);
+        str(g, cut(amount + " x " + Recipes.name(selected), pw - 208), x + 204, top + 86, ACCENT, false);
+        y = top + 106;
+        for (String line : Recipes.solve(selected, amount)) {
+            if (y > top + h - 14) break;
+            str(g, cut(line, pw - 190), x + 186, y, TEXT, false);
             y += 12;
         }
     }
@@ -466,7 +643,16 @@ public class SugarScreen extends Screen {
         int a = Integer.parseInt(CODE_COLORS[codeFrom], 16), b = Integer.parseInt(CODE_COLORS[codeTo], 16);
         StringBuilder out = new StringBuilder();
         for (int i = 0; i < codeText.length(); i++) {
-            out.append("&#").append(String.format("%06X", mix(a, b, i))).append(codeText.charAt(i));
+            String hex = String.format("%06X", mix(a, b, i));
+            switch (SugarClient.config.codeFormat) {
+                case 1 -> out.append("<#").append(hex).append('>');
+                case 2 -> {
+                    out.append("&x");
+                    for (char digit : hex.toCharArray()) out.append('&').append(digit);
+                }
+                default -> out.append("&#").append(hex);
+            }
+            out.append(codeText.charAt(i));
         }
         return out.toString();
     }
@@ -480,21 +666,38 @@ public class SugarScreen extends Screen {
     }
 
     private void codes(GuiGraphics g) {
-        int x = left + 10, n = CODE_COLORS.length;
+        Config c = SugarClient.config;
+        int x = left + 10;
         round(g, x, top + 36, w - 20, 18, TILE);
-        button(g, "Farbe 1: #" + CODE_COLORS[codeFrom], x, top + 60, 120, 18, false,
-                () -> codeFrom = (codeFrom + 1) % n);
-        button(g, "Farbe 2: #" + CODE_COLORS[codeTo], x + 124, top + 60, 120, 18, false,
-                () -> codeTo = (codeTo + 1) % n);
+        swatches(g, "Von", x, top + 64, codeFrom, i -> codeFrom = i);
+        swatches(g, "Bis", x, top + 92, codeTo, i -> codeTo = i);
+        round(g, x, top + 122, w - 20, 40, ICONBOX);
         int a = Integer.parseInt(CODE_COLORS[codeFrom], 16), b = Integer.parseInt(CODE_COLORS[codeTo], 16);
-        int px = x;
-        for (int i = 0; i < codeText.length() && px < left + w - 20; i++) {
+        g.pose().pushMatrix();
+        g.pose().translate(x + 12, top + 134);
+        g.pose().scale(2f, 2f);
+        int px = 0;
+        for (int i = 0; i < codeText.length() && px < (w - 48) / 2; i++) {
             String letter = String.valueOf(codeText.charAt(i));
-            g.drawString(font, letter, px, top + 90, 0xFF000000 | mix(a, b, i), true);
-            px += font.width(letter);
+            str(g, letter, px, 0, 0xFF000000 | mix(a, b, i), true);
+            px += tw(letter);
         }
-        button(g, "Code kopieren", x, top + 108, 120, 20, true,
+        g.pose().popMatrix();
+        String[] formats = {"&#RRGGBB", "<#RRGGBB>", "&x&R&R..."};
+        button(g, "Format: " + formats[c.codeFormat], x, top + 172, 190, 20, false,
+                () -> c.codeFormat = (c.codeFormat + 1) % formats.length);
+        accent(g, "Code kopieren", x + 198, top + 172, 130, 20,
                 () -> minecraft.keyboardHandler.setClipboard(coded()));
+    }
+
+    private void swatches(GuiGraphics g, String label, int x, int y, int chosen, IntConsumer pick) {
+        str(g, label, x, y + 6, MUTED, false);
+        for (int i = 0; i < CODE_COLORS.length; i++) {
+            int index = i, sx = x + 30 + i * 26;
+            if (i == chosen) round(g, sx - 2, y - 2, 24, 24, TEXT);
+            round(g, sx, y, 20, 20, 0xFF000000 | Integer.parseInt(CODE_COLORS[i], 16));
+            areas.add(new Area(sx, y, 20, 20, () -> pick.accept(index)));
+        }
     }
 
     private void messages(GuiGraphics g) {
@@ -515,10 +718,10 @@ public class SugarScreen extends Screen {
             y += 21;
         }
         if (partner == null) {
-            g.drawString(font, "Kontakt wählen oder unten", left + 122, top + 38, MUTED, false);
-            g.drawString(font, "\"Name Nachricht\" eingeben.", left + 122, top + 50, MUTED, false);
+            str(g, "Kontakt wählen oder unten", left + 122, top + 38, MUTED, false);
+            str(g, "\"Name Nachricht\" eingeben.", left + 122, top + 50, MUTED, false);
         } else {
-            g.drawString(font, partner, left + 122, top + 34, ACCENT, false);
+            str(g, partner, left + 122, top + 34, ACCENT, false);
             chat(g, c.chats.getOrDefault(partner, List.of()), left + 120, top + 46, w - 128, h - 74, true);
         }
         round(g, left + 120, top + h - 25, w - 128, 18, TILE);
@@ -530,9 +733,9 @@ public class SugarScreen extends Screen {
             boolean own = message.startsWith("Du: ")
                     || message.startsWith(minecraft.getUser().getName() + ": ");
             String text = hideNames ? message.substring(message.indexOf(": ") + 2) : message;
-            List<FormattedCharSequence> parts = font.split(FormattedText.of(text), cw * 3 / 4);
+            List<FormattedCharSequence> parts = font.split(ui(text), cw * 3 / 4);
             int widest = 0;
-            for (FormattedCharSequence part : parts) widest = Math.max(widest, font.width(part));
+            for (FormattedCharSequence part : parts) widest = Math.max(widest, tw(part));
             for (int i = 0; i < parts.size(); i++) {
                 lines.add(new Line(parts.get(i), widest, own, i == 0, i == parts.size() - 1));
             }
@@ -547,7 +750,7 @@ public class SugarScreen extends Screen {
             int bw = line.width() + 10;
             int bx = line.own() ? x + cw - bw : x;
             g.fill(bx, bottom, bx + bw, bottom + height, line.own() ? OWN : TILE);
-            g.drawString(font, line.text(), bx + 5, bottom + (line.first() ? 4 : 1), TEXT, false);
+            str(g, line.text(), bx + 5, bottom + (line.first() ? 4 : 1), TEXT, false);
             if (line.first()) bottom -= 3;
         }
         g.disableScissor();
@@ -596,7 +799,7 @@ public class SugarScreen extends Screen {
                 }));
             }
         }
-        g.drawString(font, "Farbcode #", gx, top + 125, MUTED, false);
+        str(g, "Farbcode #", gx, top + 125, MUTED, false);
         round(g, gx + 58, top + 120, 70, 17, TILE);
         button(g, "Original", gx + 132, top + 120, 56, 17, false, () -> {
             if (input != null) input.setValue("");
@@ -615,7 +818,7 @@ public class SugarScreen extends Screen {
     private void totemPop(GuiGraphics g) {
         Config c = SugarClient.config;
         int x = left + 10;
-        g.drawString(font, "Wie groß das Totem beim Poppen erscheint:", x, top + 36, TEXT, false);
+        str(g, "Wie groß das Totem beim Poppen erscheint:", x, top + 36, TEXT, false);
         stepper(g, "Größe", Math.round(c.popScale * 100) + "%", x, top + 52, 130,
                 () -> c.popScale = Math.max(0.25f, c.popScale - 0.25f),
                 () -> c.popScale = Math.min(2f, c.popScale + 0.25f));
@@ -636,9 +839,9 @@ public class SugarScreen extends Screen {
 
     private void stepper(GuiGraphics g, String name, String value, int x, int y, int sw,
                          Runnable less, Runnable more) {
-        g.drawString(font, cut(name, sw), x, y, MUTED, false);
+        str(g, cut(name, sw), x, y, MUTED, false);
         button(g, "-", x, y + 11, 16, 16, false, less);
-        g.drawString(font, value, x + 22, y + 15, TEXT, false);
+        str(g, value, x + 22, y + 15, TEXT, false);
         button(g, "+", x + sw - 18, y + 11, 16, 16, false, more);
     }
 
@@ -649,19 +852,19 @@ public class SugarScreen extends Screen {
                 () -> c.skyLyrics = !c.skyLyrics);
         button(g, "PvP-Lyrics: " + (c.pvpLyrics ? "an" : "aus"), x, top + 58, pw, 20, c.pvpLyrics,
                 () -> c.pvpLyrics = !c.pvpLyrics);
-        g.drawString(font, cut(Lyrics.status(), pw), x, top + 88, ACCENT, false);
-        g.drawString(font, "Spotify-App auf Windows. Song neu starten,", x, top + 104, MUTED, false);
-        g.drawString(font, "wenn der Text nicht passt, oder verschieben:", x, top + 115, MUTED, false);
+        str(g, cut(Lyrics.status(), pw), x, top + 88, ACCENT, false);
+        str(g, "Spotify-App auf Windows. Song neu starten,", x, top + 104, MUTED, false);
+        str(g, "wenn der Text nicht passt, oder verschieben:", x, top + 115, MUTED, false);
         button(g, "Text früher", x, top + 130, 80, 18, false, () -> Lyrics.offset += 1000);
         button(g, "Text später", x + 84, top + 130, 80, 18, false, () -> Lyrics.offset -= 1000);
-        g.drawString(font, "Künstler und Titel gehen an lrclib.net.", x, top + 156, MUTED, false);
+        str(g, "Künstler und Titel gehen an lrclib.net.", x, top + 156, MUTED, false);
     }
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        double x = event.x() / zoom, y = event.y() / zoom;
         for (Area a : List.copyOf(areas)) {
-            if (event.x() >= a.x() && event.x() < a.x() + a.w()
-                    && event.y() >= a.y() && event.y() < a.y() + a.h()) {
+            if (x >= a.x() && x < a.x() + a.w() && y >= a.y() && y < a.y() + a.h()) {
                 a.action().run();
                 if (input != null) setFocused(input);
                 return true;
@@ -703,21 +906,14 @@ public class SugarScreen extends Screen {
                     Chats.command("msg " + parts[0] + " " + parts[1]);
                 }
             }
-            case "adblock" -> c.adWords.add(text);
-            case "pings" -> c.pingWords.add(text);
+            case "pings" -> {
+                c.pingWords.add(text);
+                c.pricePings = true;
+            }
             case "market" -> c.marketPrices.add(text);
             case "spawners" -> c.spawnerPrices.add(text);
             case "todos" -> c.todos.add(text);
-            case "waypoints", "rtp" -> {
-                if (minecraft.player == null) return;
-                Config.Waypoint p = new Config.Waypoint();
-                p.name = text;
-                p.dimension = dimension();
-                p.x = minecraft.player.blockPosition().getX();
-                p.z = minecraft.player.blockPosition().getZ();
-                p.rtp = page.equals("rtp");
-                c.waypoints.add(p);
-            }
+            case "waypoints", "rtp" -> savePoint(text, page.equals("rtp"));
             default -> {
                 return;
             }

@@ -24,6 +24,12 @@ public final class Scanner {
     private static final Pattern TAG = Pattern.compile("\\[(\\w{2,12})\\]");
     private static final Pattern NAME = Pattern.compile("(\\.?\\w{3,16})\\s*$");
     private static String last = "";
+    private static long until;
+
+    /** Nach /clan wird jedes geöffnete Fenster mitgeschrieben. */
+    public static void command(String command) {
+        if (command.toLowerCase(Locale.ROOT).startsWith("clan")) until = System.currentTimeMillis() + 180000;
+    }
 
     public static void scan(Screen screen) {
         List<String> lines = new ArrayList<>();
@@ -40,7 +46,8 @@ public final class Scanner {
         }
         String all = String.join("\n", lines);
         String lower = all.toLowerCase(Locale.ROOT);
-        if (all.equals(last) || !(lower.contains("leader") || lower.contains("members"))) return;
+        boolean clanView = lower.contains("leader") || lower.contains("members");
+        if (all.equals(last) || !(clanView || System.currentTimeMillis() < until)) return;
         last = all;
         try {
             Files.writeString(FabricLoader.getInstance().getConfigDir().resolve("sugar-scan.txt"), all);
@@ -59,8 +66,9 @@ public final class Scanner {
     }
 
     private static void add(List<String> lines, Component text) {
-        for (String part : text.getString().replaceAll("\u00a7.", "").split("\n")) {
-            if (!part.isBlank()) lines.add(part.trim());
+        for (String raw : text.getString().split("\n")) {
+            String part = Chats.normalize(raw);
+            if (!part.isBlank()) lines.add(part);
         }
     }
 

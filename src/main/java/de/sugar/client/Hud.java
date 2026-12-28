@@ -14,6 +14,18 @@ public final class Hud {
                 (g, delta) -> render(g));
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(SugarClient.ID, "lyrics"),
                 Lyrics::render);
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(SugarClient.ID, "waypoints"), (g, delta) -> {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player == null) return;
+            float partial = delta.getGameTimeDeltaPartialTick(false);
+            String dimension = mc.player.level().dimension().toString();
+            for (Config.Waypoint p : SugarClient.config.waypoints) {
+                if (p.rtp || !p.dimension.equals(dimension)) continue;
+                var d = new net.minecraft.world.phys.Vec3(p.x + 0.5, p.y + 1.5, p.z + 0.5)
+                        .subtract(mc.player.getEyePosition(partial));
+                Lyrics.draw(g, "\u25c6 " + p.name + " " + (int) d.length() + "m", d, partial, 1.0f);
+            }
+        });
     }
 
     private static void render(GuiGraphics g) {
@@ -21,6 +33,19 @@ public final class Hud {
         if (mc.player == null) return;
         Config c = SugarClient.config;
         int y = 6;
+
+        // To-dos oben rechts
+        if (c.todoHud && !c.todos.isEmpty()) {
+            int count = Math.min(5, c.todos.size());
+            int tw = mc.font.width("To-dos");
+            for (int i = 0; i < count; i++) tw = Math.max(tw, mc.font.width("- " + c.todos.get(i)));
+            int tx = g.guiWidth() - tw - 8;
+            g.fill(tx - 4, 4, g.guiWidth() - 4, 8 + (count + 1) * 11, 0x90231208);
+            g.drawString(mc.font, "To-dos", tx, 8, SugarScreen.ACCENT, true);
+            for (int i = 0; i < count; i++) {
+                g.drawString(mc.font, "- " + c.todos.get(i), tx, 19 + i * 11, 0xFFFFF6DC, true);
+            }
+        }
 
         // Wegpunkt: Entfernung und Richtung
         Config.Waypoint w = c.target;
@@ -32,13 +57,6 @@ public final class Hud {
                     : angle > 0 ? "rechts" : "links";
             y = text(g, w.name + ": " + (int) Math.sqrt(dx * dx + dz * dz) + " m, " + where, y,
                     SugarScreen.ACCENT) + 2;
-        }
-        if (c.todoHud && !c.todos.isEmpty()) {
-            y = text(g, "To-do", y, SugarScreen.ACCENT);
-            for (int i = 0; i < Math.min(4, c.todos.size()); i++) {
-                y = text(g, "- " + c.todos.get(i), y, 0xFFEDEBFA);
-            }
-            y += 3;
         }
         if (c.totemCounter) {
             int totems = 0;

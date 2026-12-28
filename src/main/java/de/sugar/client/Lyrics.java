@@ -32,7 +32,8 @@ public final class Lyrics {
     private static volatile List<Line> lines = List.of();
     private static volatile String song = "";
     private static volatile String status = "Aus";
-    private static volatile long started;
+    private static volatile long started, pausedAt;
+    private static volatile boolean playing;
     public static long offset = 0;
 
     private static Entity opponent;
@@ -45,7 +46,8 @@ public final class Lyrics {
             while (true) {
                 try {
                     Config c = SugarClient.config;
-                    if (c.skyLyrics || c.pvpLyrics) poll();
+                    if (c.skyLyrics || c.pvpLyrics
+                            || Minecraft.getInstance().screen instanceof SugarScreen) poll();
                     else {
                         song = "";
                         status = "Aus";
@@ -77,38 +79,79 @@ public final class Lyrics {
         opponentUntil = System.currentTimeMillis() + 10000;
     }
 
-    private static String spotifyTitle() throws Exception {
-        if (!System.getProperty("os.name").toLowerCase().contains("win")) return null;
-        Process process = new ProcessBuilder("powershell", "-NoProfile", "-Command",
-                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
-                + "Get-Process Spotify -ErrorAction SilentlyContinue | "
-                + "Where-Object {$_.MainWindowTitle} | ForEach-Object {$_.MainWindowTitle}").start();
-        if (!process.waitFor(5, TimeUnit.SECONDS)) {
+    private static final String MANAGER = "Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager";
+    private static final String PRELUDE = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+            + "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
+            + "$null=[" + MANAGER + ",Windows.Media.Control,ContentType=WindowsRuntime]; "
+            + "$as=([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {$_.Name -eq 'AsTask' "
+            + "-and $_.GetParameters().Count -eq 1 "
+            + "-and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'})[0]; "
+            + "function w($o,$t){$k=$as.MakeGenericMethod($t).Invoke($null,@($o)); $null=$k.Wait(4000); $k.Result}; "
+            + "$m=w ([" + MANAGER + "]::RequestAsync()) ([" + MANAGER + "]); "
+            + "$s=$m.GetCurrentSession(); if($s){ ";
+    private static final String READ =
+            "$p=w ($s.TryGetMediaPropertiesAsync()) "
+            + "([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]); "
+            + "$t=$s.GetTimelineProperties(); $pos=$t.Position.TotalMilliseconds; $f=0; "
+            + "if($s.GetPlaybackInfo().PlaybackStatus -eq 'Playing'){$f=1; "
+            + "$pos+=([DateTimeOffset]::Now-$t.LastUpdatedTime).TotalMilliseconds}; "
+            + "Write-Output ($p.Artist+'|#|'+$p.Title+'|#|'+[long]$pos+'|#|'+$f) }";
+
+    private static boolean windows() {
+        return System.getProperty("os.name").toLowerCase().contains("win");
+    }
+
+    /** Fragt die Windows-Mediensteuerung (Spotify, Browser-Videos, andere Player). */
+    private static String powershell(String script) throws Exception {
+        Process process = new ProcessBuilder("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        if (!process.waitFor(8, TimeUnit.SECONDS)) {
             process.destroy();
             return "";
         }
         return new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
     }
 
+    /** action: TrySkipNextAsync, TrySkipPreviousAsync oder TryTogglePlayPauseAsync */
+    public static void control(String action) {
+        if (!windows()) return;
+        Thread thread = new Thread(() -> {
+            try {
+                powershell(PRELUDE + "$null=w ($s." + action + "()) ([bool]) }");
+            } catch (Exception e) {
+                SugarClient.LOG.warn("Mediensteuerung", e);
+            }
+        }, "sugar-media");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    public static String song() {
+        return song;
+    }
+
     private static void poll() throws Exception {
-        String title = spotifyTitle();
-        if (title == null) {
+        if (!windows()) {
             status = "Geht nur unter Windows";
             return;
         }
-        int split = title.indexOf(" - ");
-        if (split < 0) {
+        String[] info = powershell(PRELUDE + READ).split("\\|#\\|");
+        if (info.length < 4 || info[1].isBlank()) {
             song = "";
             lines = List.of();
-            status = "Spotify spielt gerade nichts";
+            status = "Gerade läuft nichts";
             return;
         }
+        long position = Long.parseLong(info[2].trim());
+        playing = info[3].trim().equals("1");
+        pausedAt = position;
+        started = System.currentTimeMillis() - position;
+        String title = info[0] + " - " + info[1];
         if (title.equals(song)) return;
-        long begin = System.currentTimeMillis();
         lines = List.of();
         status = "Suche: " + title;
-        String url = "https://lrclib.net/api/search?artist_name=" + encode(title.substring(0, split))
-                + "&track_name=" + encode(title.substring(split + 3));
+        String url = "https://lrclib.net/api/search?artist_name=" + encode(info[0])
+                + "&track_name=" + encode(info[1]);
         HttpRequest request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(8))
                 .header("User-Agent", "SugarClient/0.4").build();
         String body = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString()).body();
@@ -125,7 +168,6 @@ public final class Lyrics {
             }
             break;
         }
-        started = begin;
         offset = 0;
         lines = found;
         song = title;
@@ -137,7 +179,7 @@ public final class Lyrics {
     }
 
     private static String current() {
-        long time = System.currentTimeMillis() - started + offset;
+        long time = (playing ? System.currentTimeMillis() - started : pausedAt) + offset;
         String text = "";
         for (Line line : lines) {
             if (line.at() > time) break;
@@ -151,6 +193,9 @@ public final class Lyrics {
         Config c = SugarClient.config;
         if (mc.player == null || (!c.skyLyrics && !c.pvpLyrics)) return;
         String text = current();
+        // Immer sichtbar oben in der Mitte, damit man sieht, ob etwas ankommt
+        g.drawCenteredString(mc.font, "\u266a " + (text.isEmpty() ? status : text), g.guiWidth() / 2, 22,
+                SugarScreen.ACCENT);
         if (text.isEmpty()) return;
         float partial = delta.getGameTimeDeltaPartialTick(false);
 
@@ -173,7 +218,7 @@ public final class Lyrics {
     }
 
     /** Rechnet eine Richtung vom Auge aus in Bildschirmkoordinaten um. */
-    private static void draw(GuiGraphics g, String text, Vec3 d, float partial, float size) {
+    static void draw(GuiGraphics g, String text, Vec3 d, float partial, float size) {
         Minecraft mc = Minecraft.getInstance();
         double yaw = Math.toRadians(mc.player.getViewYRot(partial));
         double pitch = Math.toRadians(mc.player.getViewXRot(partial));

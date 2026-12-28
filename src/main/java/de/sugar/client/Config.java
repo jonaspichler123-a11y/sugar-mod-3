@@ -15,7 +15,9 @@ import java.util.Set;
 /** Einstellungen und gespeicherte Daten in config/sugarclient.json. */
 public class Config {
     public boolean totemCounter = true, armorWarning = true;
-    public boolean adBlocker = false, pricePings = false, todoHud = true;
+    public boolean pricePings = false, todoHud = true;
+    /** 0 = &#RRGGBB, 1 = <#RRGGBB>, 2 = &x&R&R&G&G&B&B */
+    public int codeFormat = 0;
     /** Hex ohne #, leer = Originalfarbe */
     public String totemHex = "", swordHex = "";
     public float popScale = 1.0f;
@@ -32,7 +34,6 @@ public class Config {
     public LinkedHashMap<String, List<String>> chats = new LinkedHashMap<>();
     public List<String> clanChat = new ArrayList<>();
     public Set<String> favorites = new LinkedHashSet<>();
-    public List<String> adWords = new ArrayList<>(List.of("discord.gg/"));
     public List<String> pingWords = new ArrayList<>();
     public List<String> todos = new ArrayList<>();
     public List<String> marketPrices = new ArrayList<>();
@@ -44,7 +45,7 @@ public class Config {
 
     public static class Waypoint {
         public String name, dimension;
-        public int x, z;
+        public int x, y = 64, z;
         public boolean rtp;
     }
 

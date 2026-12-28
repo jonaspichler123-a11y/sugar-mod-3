@@ -36,7 +36,13 @@ public class SugarClient implements ClientModInitializer {
         boolean[] intro = {false};
         ClientPlayConnectionEvents.JOIN.register((handler, sender, mc) ->
                 intro[0] = !config.introSeen && !mc.hasSingleplayerServer());
+        KeyMapping next = key("next", category);
+        KeyMapping previous = key("previous", category);
+        KeyMapping pause = key("pause", category);
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            while (next.consumeClick()) Lyrics.control("TrySkipNextAsync");
+            while (previous.consumeClick()) Lyrics.control("TrySkipPreviousAsync");
+            while (pause.consumeClick()) Lyrics.control("TryTogglePlayPauseAsync");
             // Warten, bis Ladebildschirm weg ist
             if (intro[0] && mc.player != null && mc.screen == null) {
                 intro[0] = false;
@@ -49,11 +55,10 @@ public class SugarClient implements ClientModInitializer {
             }
         });
 
-        ClientReceiveMessageEvents.ALLOW_GAME.register((message, overlay) ->
-                overlay || Chats.allow(message.getString()));
-        ClientReceiveMessageEvents.ALLOW_CHAT.register((message, signed, sender, params, time) ->
-                Chats.allow(message.getString()));
-        ClientSendMessageEvents.COMMAND.register(Chats::sent);
+        ClientSendMessageEvents.COMMAND.register(command -> {
+            Chats.sent(command);
+            Scanner.command(command);
+        });
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
             if (screen instanceof SugarScreen || screen instanceof IntroScreen) return;
             int[] ticks = {0};
@@ -78,5 +83,10 @@ public class SugarClient implements ClientModInitializer {
             if (level.isClientSide() && entity instanceof Player) Lyrics.attack(entity);
             return InteractionResult.PASS;
         });
+    }
+
+    private static KeyMapping key(String name, KeyMapping.Category category) {
+        return KeyBindingHelper.registerKeyBinding(new KeyMapping("key.sugarclient." + name,
+                InputConstants.Type.KEYSYM, InputConstants.UNKNOWN.getValue(), category));
     }
 }
