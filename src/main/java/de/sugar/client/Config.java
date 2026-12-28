@@ -14,9 +14,13 @@ import java.util.Set;
 
 /** Einstellungen und gespeicherte Daten in config/sugarclient.json. */
 public class Config {
-    public boolean totemCounter = true, armorWarning = true, crosshair = false;
+    public boolean totemCounter = true, armorWarning = true;
     public boolean adBlocker = false, pricePings = false, todoHud = true;
-    public int totemColor = 0, swordColor = 0;
+    /** Hex ohne #, leer = Originalfarbe */
+    public String totemHex = "", swordHex = "";
+    public float popScale = 1.0f;
+    public int holdUp = 0;
+    public boolean skyLyrics = false, pvpLyrics = false;
     public float totemScale = 1.0f;
     public boolean lowFire = false;
     public boolean introSeen = false;

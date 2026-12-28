@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "sugarclient",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "name": "Sugar Client",
   "description": "Die Mod des Clans Sugar",
   "environment": "client",

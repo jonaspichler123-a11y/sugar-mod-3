@@ -18,8 +18,8 @@ public class IntroScreen extends Screen {
     private static final String[][] SCENES = {
             {"Willkommen bei", "Sugar"},
             {"Unser Clan auf HugoSMP", "Sugar 1  -  Sugar 2  -  Sugar 3  und mehr"},
-            {"Zusammen chatten, bauen, kaempfen", "Alles in einem Menue"},
-            {"Deine Menue-Taste oeffnet alles", "Viel Spass!"}};
+            {"Zusammen chatten, bauen, kämpfen", "Alles in einem Menü"},
+            {"Deine Menü-Taste oeffnet alles", "Viel Spass!"}};
 
     private long start;
     private int lastScene = -1;
@@ -72,7 +72,7 @@ public class IntroScreen extends Screen {
             }
         }
         g.fill(0, height - 2, (int) (width * time / (float) (SCENE * SCENES.length)), height, 0xFFF5A623);
-        g.drawString(font, "Klicken zum Ueberspringen", 6, height - 14, 0xFF9893B8, false);
+        g.drawString(font, "Klicken zum Überspringen", 6, height - 14, 0xFF9893B8, false);
     }
 
     @Override

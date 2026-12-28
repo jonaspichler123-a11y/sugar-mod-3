@@ -20,7 +20,7 @@ public final class Recipes {
     }
 
     static {
-        r(true, "End-Kristall", 1, "Glas", 7, "Enderauge", 1, "Ghasttraene", 1);
+        r(true, "End-Kristall", 1, "Glas", 7, "Enderauge", 1, "Ghastträne", 1);
         r(true, "Seelenanker", 1, "Weinender Obsidian", 6, "Glowstone", 3);
         r(true, "TNT", 1, "Schwarzpulver", 5, "Sand", 4);
         r(true, "Goldapfel", 1, "Goldbarren", 8, "Apfel", 1);

@@ -1,7 +1,6 @@
 package de.sugar.client;
 
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
-import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.resources.Identifier;
@@ -13,17 +12,8 @@ public final class Hud {
     public static void register() {
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(SugarClient.ID, "hud"),
                 (g, delta) -> render(g));
-        HudElementRegistry.replaceElement(VanillaHudElements.CROSSHAIR, vanilla -> (g, delta) -> {
-            if (!SugarClient.config.crosshair) {
-                vanilla.render(g, delta);
-                return;
-            }
-            int x = g.guiWidth() / 2, y = g.guiHeight() / 2;
-            g.fill(x - 5, y, x - 1, y + 1, SugarScreen.ACCENT);
-            g.fill(x + 2, y, x + 6, y + 1, SugarScreen.ACCENT);
-            g.fill(x, y - 5, x + 1, y - 1, SugarScreen.ACCENT);
-            g.fill(x, y + 2, x + 1, y + 6, SugarScreen.ACCENT);
-        });
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(SugarClient.ID, "lyrics"),
+                Lyrics::render);
     }
 
     private static void render(GuiGraphics g) {

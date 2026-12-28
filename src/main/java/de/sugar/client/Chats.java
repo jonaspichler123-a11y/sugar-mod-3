@@ -1,8 +1,10 @@
 package de.sugar.client;
 
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.sounds.SoundEvents;
 
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -16,6 +18,13 @@ public final class Chats {
     private static final Pattern PRIVATE = Pattern.compile(
             "^(?:\\[[^\\]]{1,20}\\]\\s*){0,3}(\\.?\\w{2,16})\\s*(?:->|\u2192|\u00bb|\u279c|\u27a1)\\s*"
             + "(\\.?\\w{2,16})\\s*[:\u00bb]\\s*(.*)$");
+    private static final Pattern TAGGED = Pattern.compile(
+            "^\\[(?:Nachricht|MSG|PN|PM)\\]\\s*(.*?)\\s*(?:->|\u2192|\u00bb|\u279c|\u27a1)\\s*(.*?)\\s*:\\s*(.*)$",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern FROM_TO = Pattern.compile(
+            "^(Von|From|An|To)\\s+(?:.{0,20}?\\s)??(\\.?\\w{2,16})\\s*:\\s*(.*)$");
+    private static long captureUntil;
+    private static final List<String> captured = new ArrayList<>();
     private static final List<String> SELF = List.of("du", "dir", "mir", "ich", "you", "me");
 
     private static String clean(String raw) {
@@ -40,7 +49,26 @@ public final class Chats {
         Config c = SugarClient.config;
         String line = clean(raw);
         ping(line);
+        capture(line);
         try {
+            Matcher t = TAGGED.matcher(line);
+            if (t.matches()) {
+                String from = lastWord(t.group(1)), to = lastWord(t.group(2));
+                if (isSelf(from)) {
+                    store(to, "Du: " + t.group(3));
+                    return;
+                }
+                if (isSelf(to)) {
+                    store(from, from + ": " + t.group(3));
+                    return;
+                }
+            }
+            Matcher v = FROM_TO.matcher(line);
+            if (v.matches()) {
+                boolean own = v.group(1).equals("An") || v.group(1).equals("To");
+                store(v.group(2), (own ? "Du" : v.group(2)) + ": " + v.group(3));
+                return;
+            }
             Matcher m = PRIVATE.matcher(line);
             if (m.matches()) {
                 if (isSelf(m.group(1))) {
@@ -59,12 +87,30 @@ public final class Chats {
         }
     }
 
+    private static String lastWord(String text) {
+        String[] words = text.trim().split("\\s+");
+        return words[words.length - 1];
+    }
+
+    /** Nach einem /msg die Chatzeilen mitschreiben, damit das Serverformat sichtbar wird. */
+    private static void capture(String line) {
+        if (System.currentTimeMillis() > captureUntil) return;
+        captured.add(line);
+        while (captured.size() > 40) captured.remove(0);
+        try {
+            Files.write(FabricLoader.getInstance().getConfigDir().resolve("sugar-chat.txt"), captured);
+        } catch (Exception e) {
+            SugarClient.LOG.warn("Chatprotokoll", e);
+        }
+    }
+
     /** Merkt sich selbst geschriebene /msg, egal wie der Server sie anzeigt. */
     public static void sent(String command) {
         String[] parts = command.split(" ", 3);
         if (parts.length < 3) return;
         String name = parts[0].toLowerCase(Locale.ROOT);
-        if (List.of("msg", "message", "tell", "w", "whisper").contains(name)) {
+        if (List.of("msg", "message", "tell", "w", "whisper", "r", "reply").contains(name)) {
+            captureUntil = System.currentTimeMillis() + 60000;
             store(parts[1], "Du: " + parts[2]);
         }
     }
