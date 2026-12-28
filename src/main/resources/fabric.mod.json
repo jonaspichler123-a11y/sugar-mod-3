@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "sugarclient",
+  "version": "0.3.0",
+  "name": "Sugar Client",
+  "description": "Die Mod des Clans Sugar",
+  "environment": "client",
+  "entrypoints": { "client": ["de.sugar.client.SugarClient"] },
+  "depends": { "fabricloader": ">=0.18.0", "minecraft": "1.21.11", "java": ">=21", "fabric-api": "*" }
+}
