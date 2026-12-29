@@ -281,16 +281,16 @@ public class SugarScreen extends Screen {
     }
 
     private void header(GuiGraphics g) {
-        g.blit(RenderPipelines.GUI_TEXTURED, LOGO, 14, 15, 0f, 0f, 156, 22, 195, 27, 195, 27);
-        round(g, 178, 16, 62, 20, ACCENT);
-        str(g, "MOD 0.5", 187, 21, DARK, false);
+        g.blit(RenderPipelines.GUI_TEXTURED, LOGO, 14, 12, 0f, 0f, 195, 27, 195, 27);
+        round(g, 218, 16, 62, 20, ACCENT);
+        str(g, "MOD 0.5", 227, 21, DARK, false);
         var server = minecraft.getCurrentServer();
         String name = server == null ? "Offline"
                 : server.ip.toLowerCase(Locale.ROOT).contains("hugosmp") ? "HugoSMP" : server.ip;
         name = cut(name, 110);
-        round(g, 248, 16, tw(name) + 24, 20, TILE);
-        round(g, 255, 23, 6, 6, server == null ? OFF : 0xFF5BE37D);
-        str(g, name, 266, 21, TEXT, false);
+        round(g, 288, 16, tw(name) + 24, 20, TILE);
+        round(g, 295, 23, 6, 6, server == null ? OFF : 0xFF5BE37D);
+        str(g, name, 306, 21, TEXT, false);
         if (page.equals("home")) {
             round(g, vw - 448, 16, 302, 22, TILE);
             accent(g, allView ? "Gruppen" : "Alle Module", vw - 136, 16, 122, 22, () -> {

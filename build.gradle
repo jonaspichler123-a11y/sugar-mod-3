@@ -1,7 +1,7 @@
 plugins {
     id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
 }
-version = '0.5.0'
+version = '0.5.1'
 group = 'de.sugar'
 base { archivesName = 'sugar-client' }
 
